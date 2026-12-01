@@ -289,6 +289,7 @@ def test_get_repo_info_readme_download_failure_gives_no_readme():
     assert result["Repo"] == "No"
     assert result["Paper"] == "No"
 
+
 # get_doi / get_associated_datasets
 
 def test_get_doi_prefers_direct_attribute():
@@ -296,25 +297,30 @@ def test_get_doi_prefers_direct_attribute():
     repo = make_mock_repo(doi_attr="doi:10.1234/abcd")
     assert exporter.get_doi(repo) == "10.1234/abcd"
 
+
 def test_get_doi_falls_back_to_tags():
     exporter = make_exporter()
     repo = make_mock_repo(doi_attr=None, card_data={}, tags=["doi:10.5555/xyz"])
     assert exporter.get_doi(repo) == "10.5555/xyz"
+
 
 def test_get_doi_returns_no_when_missing():
     exporter = make_exporter()
     repo = make_mock_repo(doi_attr=None, card_data={}, tags=[])
     assert exporter.get_doi(repo) == "No"
 
+
 def test_get_associated_datasets_extracts_dataset_tags():
     exporter = make_exporter()
     repo = make_mock_repo(tags=["dataset:imageomics/data-a", "dataset:imageomics/data-b", "other-tag"])
     assert exporter.get_associated_datasets(repo) == "imageomics/data-a, imageomics/data-b"
 
+
 def test_get_associated_datasets_returns_no_when_missing():
     exporter = make_exporter()
     repo = make_mock_repo(tags=[])
     assert exporter.get_associated_datasets(repo) == "No"
+    
     
 def test_get_repo_info_license_missing_metadata_maps_to_no():
     """Dedicated coverage for the License N/A -> "No" mapping in
@@ -329,6 +335,7 @@ def test_get_repo_info_license_missing_metadata_maps_to_no():
         result = exporter.get_repo_info(repo, "model")
 
     assert result["License"] == "No"
+   
     
 # repo_type parsing / validation
 
@@ -427,6 +434,8 @@ def _exporter_with_fake_listings(repo_type):
         ("model,dataset", ["model", "dataset"]),
     ],
 )
+
+
 def test_fetch_repos_returns_only_requested_types(repo_type, expected_types):
     exporter = _exporter_with_fake_listings(repo_type)
 
@@ -457,12 +466,14 @@ def test_fetch_repos_single_type_only_calls_that_list_method():
 def test_init_accepts_repo_visibility():
     assert make_exporter(repo_visibility="public").repo_visibility == "public"
     
+    
 # get_keywords
 
 def test_get_keywords_joins_card_tags_and_keeps_case():
     exporter = make_exporter()
     repo = make_mock_repo(card_data={"tags": ["Computer-Vision", "Biology"]})
     assert exporter.get_keywords(repo) == "Computer-Vision, Biology"
+
 
 def test_get_keywords_ignores_auto_added_repo_tags():
     exporter = make_exporter()
@@ -472,15 +483,18 @@ def test_get_keywords_ignores_auto_added_repo_tags():
     )
     assert exporter.get_keywords(repo) == "biology"
 
+
 def test_get_keywords_accepts_a_single_string_tag():
     exporter = make_exporter()
     repo = make_mock_repo(card_data={"tags": "biology"})
     assert exporter.get_keywords(repo) == "biology"
 
+
 def test_get_keywords_returns_na_when_no_card_tags():
     exporter = make_exporter()
     repo = make_mock_repo(card_data={})
     assert exporter.get_keywords(repo) == "N/A"
+
 
 # _error_repo_name
 
@@ -515,6 +529,7 @@ def test_error_repo_name_builds_hyperlink_for_space():
         '=HYPERLINK("https://huggingface.co/spaces/imageomics/cool-space", '
         '"spaces/imageomics/cool-space")'
     )
+    
 
 # _repo_label / _repo_log_id
 
@@ -523,6 +538,7 @@ def test_repo_log_id_does_not_repeat_org_name():
     summary = MagicMock(id="imageomics/shared")
 
     assert exporter._repo_log_id((summary, "model")) == "imageomics/shared"
+
 
 def test_repo_log_id_distinguishes_model_dataset_and_space_with_same_id():
     exporter = make_exporter()
@@ -538,6 +554,7 @@ def test_repo_label_includes_type_prefix():
     summary = MagicMock(id="imageomics/shared")
 
     assert exporter._repo_label((summary, "dataset")) == "/datasets/imageomics/shared"
+    
 
 def test_error_mode_log_writes_distinct_lines_for_same_id_across_types(tmp_path):
     log_path = tmp_path / "errors.log"
@@ -562,6 +579,7 @@ def test_error_mode_log_writes_distinct_lines_for_same_id_across_types(tmp_path)
     ]
     assert not any("imageomics/imageomics" in line for line in lines)
 
+
 # error_mode / error_log_path forwarding
 
 def test_huggingface_exporter_forwards_error_mode_and_log_path():
@@ -574,3 +592,41 @@ def test_huggingface_exporter_defaults_error_mode_to_console():
     exporter = make_exporter()
     assert exporter.error_mode == "console"
     assert exporter.error_log_path == "repo_exporter_errors.log"
+    
+# repo_list support
+
+def test_normalize_repo_list_accepts_plural_keys_and_dedupes():
+    result = HuggingFaceExporter._normalize_repo_list({
+        "models": ["imageomics/m", "imageomics/m"],
+        "datasets": "imageomics/d",
+    })
+    assert result == {"model": ["imageomics/m"], "dataset": ["imageomics/d"], "space": []}
+
+
+def test_init_rejects_unknown_repo_list_key():
+    with pytest.raises(ValueError, match="Unknown Hugging Face repo type"):
+        make_exporter(org_name=None, repo_list={"widgets": ["imageomics/w"]})
+
+
+def test_init_rejects_malformed_repo_list_id():
+    with pytest.raises(ValueError, match="owner/name"):
+        make_exporter(org_name=None, repo_list={"model": ["no-slash"]})
+
+
+def test_fetch_repos_with_repo_list_returns_typed_tuples_without_listing_org():
+    exporter = make_exporter(org_name=None)
+    exporter.api = MagicMock()
+
+    result = exporter.fetch_repos({"models": ["imageomics/m"], "datasets": ["imageomics/d"]})
+
+    assert [(repo.id, repo_type) for repo, repo_type in result] == [
+        ("imageomics/m", "model"),
+        ("imageomics/d", "dataset"),
+    ]
+    exporter.api.list_models.assert_not_called()
+
+
+def test_fetch_repos_without_org_or_repo_list_raises():
+    exporter = make_exporter(org_name=None)
+    with pytest.raises(RuntimeError, match="org name or a repo list"):
+        exporter.fetch_repos()
