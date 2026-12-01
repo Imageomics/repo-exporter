@@ -48,7 +48,7 @@ def make_exporter(**overrides) -> GitHubExporter:
 class FakeContentFile:
     def __init__(self, text: str):
         self.decoded_content = text.encode("utf-8")
-
+        
 
 class FakeAuthor:
     def __init__(self, name: str, login: str):
@@ -144,6 +144,7 @@ def make_mock_repo(
 
     return repo
 
+
 def _repo_with_citation(citation_text: str) -> MagicMock:
     """
     Build a minimal mock repo whose get_contents("CITATION.cff") returns
@@ -175,6 +176,7 @@ cff-version: 1.2.0
 title: Cool Project
 doi: 10.5281/zenodo.1234567
 """
+
 
 # get_repo_info() golden tests
 
@@ -376,6 +378,7 @@ def test_get_repo_creator_skips_cache_when_creator_is_na_string():
 
     assert result == "Carol (carol99)"
     
+    
 def test_get_repo_creator_skips_cache_when_creator_is_nan():
     exporter = make_exporter()
     exporter.existing_df = pd.DataFrame([
@@ -406,6 +409,7 @@ def test_get_repo_creator_falls_back_to_commits_when_not_in_sheet():
     assert result == "Frank (frankdev)"
     repo.get_commits.assert_called()
 
+
 def test_get_repo_creator_falls_back_when_existing_df_missing_columns():
     exporter = make_exporter()
     exporter.existing_df = pd.DataFrame([{"Repo": "my-repo", "Created": "2024-03-01"}])
@@ -418,6 +422,7 @@ def test_get_repo_creator_falls_back_when_existing_df_missing_columns():
 
     assert result == "Henry (henry99)"
     repo.get_commits.assert_called()
+    
     
 def test_get_repo_creator_falls_back_when_existing_df_empty():
     exporter = make_exporter()
@@ -497,6 +502,7 @@ def test_is_valid_doi_rejects_none_and_non_string():
     assert exporter.is_valid_doi(None) is False
     assert exporter.is_valid_doi(12345) is False
 
+
 # _error_repo_name
 
 def test_error_repo_name_builds_hyperlink_from_name_and_html_url():
@@ -526,6 +532,7 @@ def test_repo_log_id_is_org_slash_name():
     repo.name = "bad-repo"
 
     assert exporter._repo_log_id(repo) == "imageomics/bad-repo"
+    
     
 # get_website_reference / get_dataset / get_model / get_associated_paper
 
@@ -573,6 +580,7 @@ def test_get_associated_paper_falls_back_to_homepage():
     result = exporter.get_associated_paper("no paper link here", homepage="https://arxiv.org/abs/9999")
     assert result == '=HYPERLINK("https://arxiv.org/abs/9999", "Yes")'
     
+    
 def test_has_doi_falls_back_to_readme_badge_when_no_citation_doi():
     exporter = make_exporter()
     repo = _repo_with_citation("title: Test\nversion: 1.0.0\n")
@@ -604,6 +612,7 @@ identifiers:
     repo = _repo_with_citation(citation)
     assert exporter.has_doi(repo, "") == "https://doi.org/10.5281/zenodo.11288083"
 
+
 def test_has_doi_skips_non_doi_identifier_before_valid_doi():
     """A non-DOI identifier appearing before the valid DOI identifier
     should be skipped, not mistaken for the DOI entry."""
@@ -617,6 +626,7 @@ identifiers:
 """
     repo = _repo_with_citation(citation)
     assert exporter.has_doi(repo, "") == "https://doi.org/10.5281/zenodo.11288083"
+
 
 def test_has_doi_reads_identifiers_inline_doi_key():
     exporter = make_exporter()
@@ -633,6 +643,7 @@ def test_has_doi_no_citation_and_no_badge_returns_no():
     repo = MagicMock()
     repo.get_contents.side_effect = GithubException(404, "Not Found", None)
     assert exporter.has_doi(repo, "no badge here") == "No"
+
 
 # get_keywords()
 
@@ -663,6 +674,7 @@ def test_pygithub_repository_exposes_topics_attribute():
     must have it (MagicMock would accept any attribute and hide a miss)."""
     from github.Repository import Repository
     assert hasattr(Repository, "topics")
+   
     
 # _find_paper_matches()
 
@@ -699,8 +711,8 @@ def test_find_paper_matches_returns_empty_list_when_no_match():
     exporter = make_exporter()
     assert exporter._find_paper_matches("nothing relevant here") == []
     
+    
 # get_associated_paper() priority rules 
-
 
 def test_get_associated_paper_matches_known_doi_prefix():
     """A doi.org link with a recognized registrant prefix (Springer) should match."""
@@ -774,6 +786,7 @@ def test_get_associated_paper_publication_takes_priority_over_preprint():
     result = exporter.get_associated_paper(readme)
     assert result == '=HYPERLINK("https://www.nature.com/articles/s41586", "Yes")'
 
+
 def test_get_associated_paper_matches_subdomained_publisher_host():
     """
     Wiley journal links live on subdomains 
@@ -785,6 +798,7 @@ def test_get_associated_paper_matches_subdomained_publisher_host():
     result = exporter.get_associated_paper(readme)
     assert result == '=HYPERLINK("https://besjournals.onlinelibrary.wiley.com/doi/10.1111/2041-210X.70018", "Yes")'
     
+    
 def test_get_associated_paper_breaks_ties_by_position():
     """When two matches have the same preprint status and DOI-vs-URL type,
     the one appearing first in the text wins."""
@@ -795,6 +809,101 @@ def test_get_associated_paper_breaks_ties_by_position():
     )
     result = exporter.get_associated_paper(readme)
     assert result == '=HYPERLINK("https://doi.org/10.1038/s41586-020-1234-5", "Yes")'
+  
+    
+# repo_type parsing / validation
+
+@pytest.mark.parametrize(
+    "repo_type, expected",
+    [
+        (None, ["all"]),
+        ("all", ["all"]),
+        ("", ["all"]),
+        ("forks", ["forks"]),
+        (["forks", "sources"], ["forks", "sources"]),
+        ("forks,sources", ["forks", "sources"]),
+        (["forks,member"], ["forks", "member"]),
+        (" Forks , SOURCES,", ["forks", "sources"]),
+        (["forks", "forks"], ["forks"]),
+        (["forks", "all"], ["all"]),
+    ],
+)
+
+
+def test_parse_repo_types(repo_type, expected):
+    assert GitHubExporter._parse_repo_types(repo_type) == expected
+
+
+def test_parse_repo_types_invalid_value_raises():
+    with pytest.raises(ValueError, match="foo"):
+        GitHubExporter._parse_repo_types(["forks", "foo"])
+
+
+def test_parse_repo_types_reports_every_invalid_value():
+    with pytest.raises(ValueError) as exc_info:
+        GitHubExporter._parse_repo_types(["bad", "worse", "forks"])
+    msg = str(exc_info.value)
+    assert "bad" in msg
+    assert "worse" in msg
+
+
+def test_init_defaults_repo_types_to_all():
+    assert make_exporter().repo_types == ["all"]
+
+
+def test_init_accepts_multiple_repo_types():
+    assert make_exporter(repo_type=["forks", "sources"]).repo_types == ["forks", "sources"]
+
+
+def test_init_invalid_repo_type_raises_value_error():
+    with pytest.raises(ValueError, match="Invalid repo_type"):
+        make_exporter(repo_type="forkz")
+
+
+# fetch_repos() with multiple types
+
+def _fake_repo(full_name):
+    return MagicMock(full_name=full_name)
+
+
+def _exporter_with_fake_org(repo_type, repos_by_type):
+    exporter = make_exporter(repo_type=repo_type)
+    org = MagicMock()
+    org.get_repos.side_effect = lambda type: repos_by_type[type]
+    exporter.gh = MagicMock()
+    exporter.gh.get_organization.return_value = org
+    exporter._load_existing_sheet = MagicMock()
+    return exporter, org
+
+
+def test_fetch_repos_makes_one_call_per_type_and_merges():
+    r1, r2 = _fake_repo("org/a"), _fake_repo("org/b")
+    exporter, org = _exporter_with_fake_org(
+        ["forks", "sources"], {"forks": [r1], "sources": [r2]}
+    )
+
+    repos = exporter.fetch_repos()
+
+    assert repos == [r1, r2]
+    assert [c.kwargs["type"] for c in org.get_repos.call_args_list] == ["forks", "sources"]
+
+
+def test_fetch_repos_removes_duplicates_across_types():
+    r1, r2 = _fake_repo("org/a"), _fake_repo("org/b")
+    exporter, _ = _exporter_with_fake_org(
+        ["forks", "member"], {"forks": [r1], "member": [r1, r2]}
+    )
+
+    assert exporter.fetch_repos() == [r1, r2]
+
+
+def test_fetch_repos_all_makes_a_single_call():
+    r1 = _fake_repo("org/a")
+    exporter, org = _exporter_with_fake_org(["forks", "all"], {"all": [r1]})
+
+    assert exporter.fetch_repos() == [r1]
+    org.get_repos.assert_called_once_with(type="all")
+  
     
 # error_mode / error_log_path forwarding
 
@@ -808,6 +917,28 @@ def test_github_exporter_defaults_error_mode_to_console():
     exporter = make_exporter()
     assert exporter.error_mode == "console"
     assert exporter.error_log_path == "repo_exporter_errors.log"
+    
+    
+@pytest.mark.parametrize("value", ["public", "private"])
+def test_parse_repo_types_rejects_visibility_values(value):
+    """public/private moved to the separate repo_visibility parameter."""
+    with pytest.raises(ValueError, match=value):
+        GitHubExporter._parse_repo_types(value)
+
+
+def test_parse_repo_types_visibility_error_points_to_repo_visibility_flag():
+    with pytest.raises(ValueError, match="--repo-visibility"):
+        GitHubExporter._parse_repo_types("private")
+
+
+def test_parse_repo_types_invalid_non_visibility_has_no_visibility_hint():
+    with pytest.raises(ValueError) as exc_info:
+        GitHubExporter._parse_repo_types("forkz")
+    assert "--repo-visibility" not in str(exc_info.value)
+
+
+def test_init_accepts_repo_visibility():
+    assert make_exporter(repo_visibility="private").repo_visibility == "private"
     
 # repo_list support
 
