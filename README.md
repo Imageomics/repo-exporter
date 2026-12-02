@@ -5,8 +5,8 @@ Python package that gathers metadata for all repositories in a provided GitHub o
 ## Contents
 - [Features](#features)  
 - [Usage](#usage)  
-- [Set up your own GitHub Actions workflow](#set-up-your-own-github-actions-workflow)  
-  - [Create a GitHub Personal Access Token](#create-a-github-personal-access-token)
+- [Set up your own GitHub Actions workflows](#set-up-your-own-github-actions-workflows)  
+  - [Create a GitHub App for Organization Access](#create-a-github-app-for-organization-access)
   - [Create a Hugging Face Token](#create-a-hugging-face-token)   
   - [Set up Google Cloud Service Account Access](#set-up-google-cloud-service-account-access)  
 - [Run repo exporter locally](#run-repo-exporter-locally)  
@@ -41,28 +41,21 @@ Python package that gathers metadata for all repositories in a provided GitHub o
 The workflow runs automatically each week (9am UTC on Mondays); however, you can also run the GitHub Actions workflow manually:
 
    1. Go to the [Actions tab](https://github.com/Imageomics/repo-exporter/actions)
-   2. Click **Update Metadata for GitHub Repository Sheet**
-   3. Click **Run workflow**, with branch as **Branch: main**, with selection **all** and finally press **Run workflow**
+   2. Click **Update Metadata for GitHub Repository Sheet** or **Update Metadata for Hugging Face Repository Sheet**
+   3. Click **Run workflow**, with branch as **Branch: main**, choose which repos to export by visibility (**all**, **public**, or **private**; default **all**) and finally press **Run workflow**
 
-## Set up your own GitHub Actions workflow
+## Set up your own GitHub Actions workflows
 
-To use this script within your own GitHub organization, first fork this repo, then follow the setup steps below to ensure proper access.
+To use package within your own GitHub organization, you can either fork this repo or copy the GitHub and Hugging Face workflows into your own tracking repository and update them to `pip install repo-exporter` where we `pip install .`.
+For either method, follow the setup steps below to ensure proper access.
 
-### Create a GitHub Personal Access Token
-  
-  To create one with permissions for both private and public repositories (public repository read-access only is enabled by default without adminstrator approval):
-   
-  1. Go to [github.com/settings/personal-access-tokens](https://github.com/settings/personal-access-tokens)
-  2. Click **Generate new token -> Fine-grained token**
-  3. Under **Resource owner**, select the **organization** you want to access.
-  4. Under **Repository access**, choose **All repositories**.
-  5. Under **Permissions** select **Repositories** and set:
-      - **Metadata** -> Read-only 
-      - **Contents** -> Read-only
-      - **Administration** -> Read-only
-  6. Click **Generate token** and **copy it** (make sure to store it somewhere safe for future use).
-  7. Navigate to `https://github.com/<gh-org-name>/repo-exporter/settings/secrets/actions` and click **New repository secret** and name it **GH_TOKEN** and copy paste the token into the **Secret** section and click **Add secret**
-  **Note:** The token must be approved by the organization administrator before accessing private repositories.
+### Create a GitHub App for Organization Access
+
+  To create an App with permissions for both private and public repositories **requires Organization Admin access**. Follow the [Catalog App instructions](https://github.com/Imageomics/catalog/blob/main/docs/app-authentication.md), with the following changes:
+  - Name it "Repo-exporter Automation App".
+  - Description: "App for automated Organization repo-exporter workflows (weekly GitHub Org checks)." (could use your organization name, we use "Imageomics").
+  - For permissions, grant ***read-only*** for the same three (contents, pull requests, and metadata (default)).
+  - During installation, all repos in the Organization must be allowed (read-only).
 
 ### Create a Hugging Face Token
 
@@ -101,7 +94,7 @@ Once configured, the workflow can be run by following the [Usage Instructions](#
    conda activate repo-exporter
    ```
     
-2. [RECOMMENDED] Create a `.env` file in the root of the project to configure required [environment variables](#environment-variables). See [`.env.example`](.env.example) for an example; the default sheet names are included and can be removed. Any value in `.env` can also be overridden with a CLI flag. See [Command-line options](#command-line-options) below.
+2. [RECOMMENDED] Create a `.env` file in the root of the project to configure required [environment variables](#environment-variables). See [`.env.example`](.env.example) for an example; the default values for optional settings are included and can be removed. Any value in `.env` can also be overridden with a CLI flag. See [Command-line options](#command-line-options) below.
 
 
 3. Install the package (this installs the `repo-exporter` CLI along with all dependencies, as defined in `pyproject.toml`):
@@ -136,7 +129,8 @@ All options fall back to the corresponding [environment variable](#environment-v
 |---|---|---|
 | `--org` | `GH_ORG_NAME` | GitHub organization name |
 | `--token` | `GH_TOKEN` | GitHub personal access token |
-| `--repo-type` | `GH_REPO_TYPE` | Repo type filter: `all`, `public`, `private`, `forks`, `sources`, `member` (default: `all`) |
+| `--repo-type` | `GH_REPO_TYPE` | Repo type filter: `all`, `forks`, `sources`, `member`. Accepts several, e.g. `--repo-type forks sources` (default: `all`) |
+| `--repo-visibility` | `GH_REPO_VISIBILITY` | Visibility filter: `all`, `public`, `private` (default: `all`) |
 | `--spreadsheet-id` | `SPREADSHEET_ID` | Google Sheets spreadsheet ID |
 | `--sheet-name` | `GH_SHEET_NAME` | Sheet tab name (default: `GH-Repos`) |
 | `--credentials-path` | `GOOGLE_CREDENTIALS_PATH` | Path to `service_account.json` (default: `service_account.json`) |
@@ -149,6 +143,8 @@ All options fall back to the corresponding [environment variable](#environment-v
 |---|---|---|
 | `--org` | `HF_ORG_NAME` | Hugging Face organization name (**case-sensitive**) |
 | `--token` | `HF_TOKEN` | Hugging Face token |
+| `--repo-type` | `HF_REPO_TYPE` | Repo type filter: `all`, `model`, `dataset`, `space`. Accepts several, e.g. `--repo-type model dataset` (default: `all`) |
+| `--repo-visibility` | `HF_REPO_VISIBILITY` | Visibility filter: `all`, `public`, `private` (default: `all`) |
 | `--spreadsheet-id` | `SPREADSHEET_ID` | Google Sheets spreadsheet ID |
 | `--sheet-name` | `HF_SHEET_NAME` | Sheet tab name (default: `HF-Repos`) |
 | `--credentials-path` | `GOOGLE_CREDENTIALS_PATH` | Path to `service_account.json` (default: `service_account.json`) |
@@ -172,7 +168,8 @@ Run `repo-exporter github --help` or `repo-exporter huggingface --help` to see t
 * Set `GH_ORG_NAME` to your GitHub organization name (for API calls).
 * Set `SPREADSHEET_ID` to the Google Sheet ID used by the exporter.
 * `GH_SHEET_NAME` is optional. If not provided, the exporter uses "GH-Repos".
-* `GH_REPO_TYPE` is optional. If not provided, the exporter uses "all" (also accepts `public`, `private`, `forks`, `sources`, `member`). 
+* `GH_REPO_TYPE` is optional. If not provided, the exporter uses "all" (also accepts `forks`, `sources`, `member`). Several types can be combined as a comma-separated list, e.g. `forks,sources`. 
+* `GH_REPO_VISIBILITY` is optional. If not provided, the exporter uses "all" (also accepts `public`, `private`). It combines with `GH_REPO_TYPE`, e.g. `forks` with `private` exports only private forks.
 * `GH_TOKEN` is required to access GitHub repositories.
 
 ### Hugging Face exporter
@@ -180,6 +177,8 @@ Run `repo-exporter github --help` or `repo-exporter huggingface --help` to see t
 * Set `HF_ORG_NAME` to your Hugging Face organization name (**case-sensitive**, for API calls).
 * Set `SPREADSHEET_ID` to the Google Sheet ID used by the exporter.
 * `HF_SHEET_NAME` is optional. If not provided, the exporter uses "HF-Repos".
+* `HF_REPO_TYPE` is optional. If not provided, the exporter uses "all" (also accepts `model`, `dataset`, `space`). Several types can be combined as a comma-separated list, e.g. `model,dataset`.
+* `HF_REPO_VISIBILITY` is optional. If not provided, the exporter uses "all" (also accepts `public`, `private`). It combines with `HF_REPO_TYPE`, e.g. `model` with `private` exports only private models.
 * `HF_TOKEN` is required to access Hugging Face repositories.
 
 ### Error handling

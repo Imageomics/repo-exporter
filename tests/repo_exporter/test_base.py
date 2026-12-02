@@ -16,6 +16,7 @@ import pytest
 
 from repo_exporter.base import BaseExporter
 from repo_exporter.github import GitHubExporter
+from types import SimpleNamespace
 
 
 def make_exporter() -> GitHubExporter:
@@ -609,8 +610,64 @@ def test_is_managed_rule_false_for_wrong_value():
 def test_is_managed_rule_false_for_wrong_start_row():
     rule = _unmanaged_rule(42, col_index=1, condition_type="TEXT_EQ", value="No", start_row=0)
     assert BaseExporter._is_managed_rule(rule) is False
+    
+def test_update_google_sheet_filtered_refresh_does_not_shrink_formatting_range():
+    """Regression test: refreshing a subset of repos must size formatting
+    rules from the whole sheet, not from the filtered DataFrame."""
+    exporter = make_exporter()
+    header = ["Repository Name", "README"]
+    sheet = MagicMock()
+    sheet.id = 123
+    sheet.title = "GH-Repos"
+    sheet.col_count = 10
+    sheet.row_values.return_value = header
+    # 2 header rows + 10 existing repos
+    sheet.get_all_values.return_value = (
+        [["title", ""], header]
+        + [[f"repo{i}", "Yes"] for i in range(10)]
+    )
+    sheet.spreadsheet.fetch_sheet_metadata.return_value = {"sheets": []}
+    exporter._get_sheet = MagicMock(return_value=sheet)
 
+    # Filtered refresh: only one repo in the DataFrame
+    df = pd.DataFrame([{"Repository Name": "repo3", "README": "No"}])
 
+    exporter.update_google_sheet(df)
+
+    requests = sheet.spreadsheet.batch_update.call_args[0][0]["requests"]
+    rules = [r["addConditionalFormatRule"]["rule"] for r in requests
+             if "addConditionalFormatRule" in r]
+    assert rules, "expected at least one formatting rule"
+    for rule in rules:
+        assert rule["ranges"][0]["endRowIndex"] == 12  # 2 header + 10 data rows
+    
+def test_update_google_sheet_filtered_refresh_keeps_existing_full_range_rules():
+    """Regression test: a full export leaves rules spanning every row; a later
+    filtered refresh must leave them untouched instead of shrinking them."""
+    exporter = make_exporter()
+    header = ["Repository Name", "README"]
+    sheet = MagicMock()
+    sheet.id = 123
+    sheet.title = "GH-Repos"
+    sheet.col_count = 10
+    sheet.row_values.return_value = header
+    # 2 header rows + 10 existing repos
+    sheet.get_all_values.return_value = (
+        [["title", ""], header]
+        + [[f"repo{i}", "Yes"] for i in range(10)]
+    )
+    # Rule left behind by an earlier full export: README column, rows 2..12
+    sheet.spreadsheet.fetch_sheet_metadata.return_value = _metadata_with_rules(
+        123, [(1, {"red": 1, "green": 0.5, "blue": 0.5}, 12)]
+    )
+    exporter._get_sheet = MagicMock(return_value=sheet)
+
+    df = pd.DataFrame([{"Repository Name": "repo3", "README": "No"}])
+
+    exporter.update_google_sheet(df)
+
+    sheet.spreadsheet.batch_update.assert_not_called()
+        
 # run() orchestration
 
 def test_run_writes_sorted_dataframe_and_reports_success(capsys):
@@ -1073,3 +1130,81 @@ def test_update_google_sheet_syncs_name_and_status_when_header_empty_and_all_fai
 
     header_passed = exporter._write_error_statuses.call_args[0][1]
     assert header_passed == ["Repository Name", "Status"]
+    
+# repo_visibility parsing / filtering
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (None, "all"),
+        ("", "all"),
+        ("all", "all"),
+        ("public", "public"),
+        ("private", "private"),
+        (" Private ", "private"),
+    ],
+)
+def test_parse_repo_visibility(value, expected):
+    assert BaseExporter._parse_repo_visibility(value) == expected
+
+
+def test_parse_repo_visibility_invalid_raises():
+    with pytest.raises(ValueError, match="Invalid repo_visibility"):
+        BaseExporter._parse_repo_visibility("secret")
+
+
+def test_init_defaults_repo_visibility_to_all():
+    assert make_exporter().repo_visibility == "all"
+
+
+def test_init_invalid_repo_visibility_raises():
+    with pytest.raises(ValueError, match="Invalid repo_visibility"):
+        GitHubExporter(
+            org_name="imageomics",
+            spreadsheet_id="sheet123",
+            sheet_name="GH-Repos",
+            creds_path="fake.json",
+            repo_visibility="secret",
+        )
+
+
+def test_filter_by_visibility_all_keeps_everything():
+    exporter = make_exporter()
+    repos = [SimpleNamespace(private=True), SimpleNamespace(private=False)]
+    assert exporter._filter_by_visibility(repos) == repos
+
+
+def test_filter_by_visibility_private_keeps_only_private():
+    exporter = make_exporter()
+    exporter.repo_visibility = "private"
+    priv, pub = SimpleNamespace(private=True), SimpleNamespace(private=False)
+    assert exporter._filter_by_visibility([priv, pub]) == [priv]
+
+
+def test_filter_by_visibility_public_keeps_only_public():
+    exporter = make_exporter()
+    exporter.repo_visibility = "public"
+    priv, pub = SimpleNamespace(private=True), SimpleNamespace(private=False)
+    assert exporter._filter_by_visibility([priv, pub]) == [pub]
+
+
+def test_filter_by_visibility_handles_repo_type_tuples():
+    exporter = make_exporter()
+    exporter.repo_visibility = "public"
+    priv, pub = SimpleNamespace(private=True), SimpleNamespace(private=False)
+    repos = [(priv, "model"), (pub, "dataset")]
+    assert exporter._filter_by_visibility(repos) == [(pub, "dataset")]
+
+
+def test_run_applies_visibility_filter_before_fetching_info():
+    exporter = make_exporter()
+    exporter.repo_visibility = "private"
+    priv = SimpleNamespace(name="priv-repo", private=True)
+    pub = SimpleNamespace(name="pub-repo", private=False)
+    exporter.fetch_repos = MagicMock(return_value=[pub, priv])
+    exporter.get_repo_info = MagicMock(return_value={"Repository Name": "priv-repo"})
+    exporter.update_google_sheet = MagicMock()
+
+    exporter.run()
+
+    exporter.get_repo_info.assert_called_once_with(priv)

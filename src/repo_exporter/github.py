@@ -68,10 +68,54 @@ class GitHubExporter(BaseExporter):
     """
     Exports GitHub org repo metadata to a Google Sheet.
     """
+    
+    VALID_REPO_TYPES = {"all", "forks", "sources", "member"}
 
-    def __init__(self, org_name: str, spreadsheet_id: str, sheet_name: str, creds_path: str,
-             token: str | None = None, repo_type: str | None = None,
-             error_mode: str = "console", error_log_path: str | None = None):
+    @classmethod
+    def _parse_repo_types(cls, repo_type) -> list[str]:
+        """
+        Normalize repo_type (None, a string, a comma-separated string, or a
+        list of strings) into an ordered, de-duplicated list of GitHub repo
+        types. "all" already includes every other type, so if it appears the
+        result is just ["all"].
+
+        Parameters:
+        ------------
+        repo_type - None, String, or list of Strings. Requested repo type(s).
+        """
+        if repo_type is None:
+            raw = ["all"]
+        elif isinstance(repo_type, str):
+            raw = repo_type.split(",")
+        else:
+            raw = [part for item in repo_type for part in item.split(",")]
+
+        types = []
+        for t in raw:
+            t = t.strip().lower()
+            if t and t not in types:
+                types.append(t)
+        if not types:
+            types = ["all"]
+
+        invalid = [t for t in types if t not in cls.VALID_REPO_TYPES]
+        if invalid:
+            message = (
+                f'Invalid repo_type(s): {", ".join(sorted(invalid))}. '
+                f'Must be from: {", ".join(sorted(cls.VALID_REPO_TYPES))}.'
+            )
+            if {"public", "private"} & set(invalid):
+                message += " To filter by visibility, use --repo-visibility (GH_REPO_VISIBILITY) instead."
+            raise ValueError(message)
+
+        if "all" in types:
+            return ["all"]
+        return types
+
+    def __init__(self, org_name: str, spreadsheet_id: str, sheet_name: str, creds_path: str, 
+                 token: str | None = None, repo_type: str | list[str] | None = None, 
+                 repo_visibility: str | None = None, 
+                 error_mode: str = "console", error_log_path: str | None = None):
         """
         Parameters:
         ------------
@@ -80,14 +124,15 @@ class GitHubExporter(BaseExporter):
         spreadsheet_id - String. Google Sheets spreadsheet ID.
         sheet_name     - String. Sheet tab name.
         creds_path     - String. Path to service_account.json.
-        repo_type      - String | None. Repo type filter (all, public, private, forks, sources, member).
+        repo_type      - String | list[str] | None. Repo type(s) to fetch (all, forks, sources, member). Accepts several, e.g. ["forks", "sources"] or "forks,sources".
+        repo_visibility - String | None. Visibility filter: all, public, or private. Defaults to all.
         error_mode     - String. One of "console", "log", "column" (default: "console").
         error_log_path - String | None. Path for error_mode="log" (default: repo_exporter_errors.log).
         """
         super().__init__(org_name, spreadsheet_id, sheet_name, creds_path,
-                          error_mode=error_mode, error_log_path=error_log_path)
+                         repo_visibility=repo_visibility, error_mode=error_mode, error_log_path=error_log_path)
         self.token = token
-        self.repo_type = repo_type
+        self.repo_types = self._parse_repo_types(repo_type)
         self.gh = Github(auth=Auth.Token(token)) if token else Github()
         self.existing_df = pd.DataFrame()
         self._pending_contributors: list = []
@@ -141,7 +186,7 @@ class GitHubExporter(BaseExporter):
 
     def fetch_repos(self) -> list:
         """
-        Fetch all repos for the org, pre-load existing sheet data to avoid
+        Fetch all repos for each requested type. Pre-load existing sheet data to avoid
         recomputing Created By for repos already tracked, trigger
         contributor-stats computation for every repo up front, and sort
         smallest-first so small repos clear the main pass quickly while
@@ -152,8 +197,16 @@ class GitHubExporter(BaseExporter):
         except Exception as e:
             raise RuntimeError(f'Could not access org "{self.org_name}": {e}')
 
-        repos = list(org.get_repos(type=self.repo_type))
+        repos = []
+        seen = set()
+        for repo_type in self.repo_types:
+            for repo in org.get_repos(type=repo_type):
+                if repo.full_name in seen:
+                    continue
+                seen.add(repo.full_name)
+                repos.append(repo)
         print(f"Total repos fetched: {len(repos)}")
+        repos = self._filter_by_visibility(repos)
 
         self._load_existing_sheet()
         print(f"Existing sheet data shape: {self.existing_df.shape}")
