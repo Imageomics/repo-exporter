@@ -112,7 +112,7 @@ class HuggingFaceExporter(BaseExporter):
         if not isinstance(repo_list, dict):
             raise ValueError(
                 'Hugging Face repo list must be a dict like '
-                '{"model": [...], "dataset": [...], "space": [...]}.'
+                '{"models": [...], "datasets": [...], "spaces": [...]}.'
             )
         normalized = {"model": [], "dataset": [], "space": []}
         for key, ids in repo_list.items():
@@ -120,7 +120,7 @@ class HuggingFaceExporter(BaseExporter):
             if repo_type is None:
                 raise ValueError(
                     f'Unknown Hugging Face repo type "{key}" in repo list. '
-                    "Use model, dataset, or space."
+                    "Use models, datasets, or spaces."
                 )
             if isinstance(ids, str):
                 ids = [ids]

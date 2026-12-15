@@ -234,7 +234,7 @@ def _build_hf_repo_list(models, datasets, spaces) -> dict[str, list[str]] | None
     Combine the --models/--datasets/--spaces CLI values into a repo_list dict,
     or None if none were given.
     """
-    repo_list = {"model": models, "dataset": datasets, "space": spaces}
+    repo_list = {"models": models, "datasets": datasets, "spaces": spaces}
     repo_list = {repo_type: ids for repo_type, ids in repo_list.items() if ids}
     return repo_list or None
 

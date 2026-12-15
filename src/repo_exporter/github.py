@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 class _RepoStub(SimpleNamespace):
     """Placeholder for a repo named in a repo list; resolved to a real
-    PyGitHub Repository in GitHubExporter._fetch_one()."""
+    GitHub Repo in GitHubExporter._fetch_one()."""
 
 PACKAGE_REQUIREMENT_FILES = [
     # Python
@@ -251,12 +251,12 @@ class GitHubExporter(BaseExporter):
     def _fetch_one(self, repo_args) -> dict:
         """
         Return metadata for one repo. If repo_args is a stub from a repo list,
-        look up the real PyGitHub Repository first (this is where a typo'd or
+        look up the real GitHub repo first (this is where a typo'd or
         inaccessible repo raises, so run() records it per error_mode).
 
         Parameters:
         ------------
-        repo_args - A PyGitHub Repository, or a stub from fetch_repos(repo_list).
+        repo_args - A GitHub repo object, or a stub from fetch_repos(repo_list).
         """
         if isinstance(repo_args, _RepoStub):
             repo_args = self.gh.get_repo(repo_args.full_name)
