@@ -602,7 +602,15 @@ def test_normalize_repo_list_accepts_plural_keys_and_dedupes():
     })
     assert result == {"model": ["imageomics/m"], "dataset": ["imageomics/d"], "space": []}
 
-
+def test_normalize_repo_list_singular_and_plural_keys_are_equivalent():
+    singular = HuggingFaceExporter._normalize_repo_list(
+        {"model": ["imageomics/m"], "dataset": ["imageomics/d"], "space": ["imageomics/s"]}
+    )
+    plural = HuggingFaceExporter._normalize_repo_list(
+        {"models": ["imageomics/m"], "datasets": ["imageomics/d"], "spaces": ["imageomics/s"]}
+    )
+    assert singular == plural
+    
 def test_init_rejects_unknown_repo_list_key():
     with pytest.raises(ValueError, match="Unknown Hugging Face repo type"):
         make_exporter(org_name=None, repo_list={"widgets": ["imageomics/w"]})

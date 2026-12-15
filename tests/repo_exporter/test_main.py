@@ -600,7 +600,7 @@ def test_parser_huggingface_accepts_models_datasets_spaces():
 
 def test_build_hf_repo_list_drops_empty_types_and_returns_none_when_empty():
     assert main_module._build_hf_repo_list(["a/m"], None, ["a/s"]) == {
-        "model": ["a/m"], "space": ["a/s"],
+        "models": ["a/m"], "spaces": ["a/s"],
     }
     assert main_module._build_hf_repo_list(None, None, None) is None
 
@@ -616,7 +616,7 @@ def test_main_huggingface_builds_repo_list_dict(mock_export_repos, monkeypatch):
     main_module.main()
 
     _, kwargs = mock_export_repos.call_args
-    assert kwargs["repo_list"] == {"model": ["imageomics/m"], "dataset": ["imageomics/d"]}
+    assert kwargs["repo_list"] == {"models": ["imageomics/m"], "datasets": ["imageomics/d"]}
 
 
 @patch.object(main_module, "export_repos")
