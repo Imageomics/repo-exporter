@@ -56,7 +56,7 @@ def export_repos(
     error_mode     - String | None. "console", "log", or "column"; falls back to ERROR_MODE env var (default "console").
     error_log_path - String | None. Path for error_mode="log"; falls back to ERROR_LOG_PATH env var.
     repo_list      - List | Dict | None. Export exactly these repos instead of an org's repos.
-                     GitHub: list of "owner/repo". Hugging Face: {"model": [...], "dataset": [...], "space": [...]}.
+                     GitHub: list of "owner/repo". Hugging Face: {"models": [...], "datasets": [...], "spaces": [...]}.
     """
     platform = platform.strip().lower()
     spreadsheet_id = spreadsheet_id or SPREADSHEET_ID

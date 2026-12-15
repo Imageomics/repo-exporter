@@ -67,7 +67,7 @@ class HuggingFaceExporter(BaseExporter):
         error_mode     - String. One of "console", "log", "column" (default: "console").
         error_log_path - String | None. Path for error_mode="log" (default: repo_exporter_errors.log).
         repo_visibility - String | None. Visibility filter: all, public, or private. Defaults to all.
-        repo_list      - Dict | None. e.g. {"model": ["org/m"], "dataset": ["org/d"], "space": ["org/s"]}.
+        repo_list      - Dict | None. e.g. {"models": ["org/repo"], "datasets": ["org/repo"], "spaces": ["org/repo"]}.
                          Keys may be singular or plural.
         """
         repo_list = self._normalize_repo_list(repo_list) if repo_list else None
