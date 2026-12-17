@@ -40,19 +40,21 @@ class BaseExporter(ABC):
     
     def __init__(
         self,
-        org_name: str,
+        org_name: str | None,
         spreadsheet_id: str,
         sheet_name: str,
         creds_path: str,
         repo_visibility: str | None = None,
         error_mode: str = "console",
         error_log_path: str | None = None,
+        repo_list: list | dict | None = None,
     ):
         self.org_name = org_name
         self.spreadsheet_id = spreadsheet_id
         self.sheet_name = sheet_name
         self.creds_path = creds_path
         self.repo_visibility = self._parse_repo_visibility(repo_visibility)
+        self.repo_list = repo_list
 
         error_mode = (error_mode or "console").strip().lower()
         if error_mode not in self.VALID_ERROR_MODES:
@@ -61,6 +63,11 @@ class BaseExporter(ABC):
             )
         self.error_mode = error_mode
         self.error_log_path = error_log_path or "repo_exporter_errors.log"
+    
+    @property
+    def source_label(self) -> str:
+        """Human-readable name of where repos come from, for log messages."""
+        return self.org_name or "the provided repo list"
         
     @staticmethod
     def is_inactive(dt: datetime | None) -> str:
@@ -91,6 +98,23 @@ class BaseExporter(ABC):
         """
         match = re.search(r'"([^"]+)"\)$', val)
         return match.group(1) if match else val
+    
+    @staticmethod
+    def extract_repo_key(val: str) -> str:
+        """
+        Return the key used to match a Repository Name cell to a repo.
+        For a HYPERLINK formula this is the URL (unique per owner/repo);
+        otherwise it is the plain text. Lowercased, since GitHub URLs
+        are case-insensitive.
+
+        Parameters:
+        ------------
+        val - String. Cell value, either a HYPERLINK formula or a plain string.
+        """
+        val = str(val)
+        match = re.match(r'\s*=HYPERLINK\("([^"]+)"', val, re.IGNORECASE)
+        key = match.group(1) if match else val
+        return key.strip().lower()
 
     @staticmethod
     def ensure_string_value(value) -> str:
@@ -115,10 +139,14 @@ class BaseExporter(ABC):
         return s
   
     @abstractmethod
-    def fetch_repos(self) -> list:
+    def fetch_repos(self, repo_list=None) -> list:
         """
-        Fetch all repos for the org from the platform API.
-        Returns a list of (repo, repo_type) tuples or equivalent.
+        Build the list of repos to export.
+        If repo_list is given, use it instead of listing the org's repos. Returns a list of (repo, repo_type) tuples or equivalent.
+        
+        Parameters:
+        ------------
+        repo_list - Platform-specific list of repos to export (None = use the org).
         """
         ...
 
@@ -211,22 +239,20 @@ class BaseExporter(ABC):
         except ValueError:
             raise ValueError('Sheet is missing "Repository Name" column')
 
-        existing = sheet.get_all_values()
+        existing = sheet.get_all_values(value_render_option="FORMULA")
         data_rows = existing[HEADER_ROW_INDEX:]
 
         name_to_row = {}
         for offset, row in enumerate(data_rows, start=HEADER_ROW_INDEX + 1):
             if len(row) <= repo_col_index:
                 continue
-            sheet_repo_name = self.extract_display_name(row[repo_col_index])
-            name_to_row[sheet_repo_name] = offset
-
+            sheet_repo_key = self.extract_repo_key(row[repo_col_index])
+            name_to_row[sheet_repo_key] = offset
         batch_body = []
         for _, row in df.iterrows():
-            repo_name = self.extract_display_name(row["Repository Name"])
-
-            if repo_name in name_to_row:
-                row_idx = name_to_row[repo_name]
+            repo_key = self.extract_repo_key(row["Repository Name"])
+            if repo_key in name_to_row:
+                row_idx = name_to_row[repo_key]
             else:
                 row_idx = len(existing) + 1
                 existing.append([""] * len(header))
@@ -500,7 +526,7 @@ class BaseExporter(ABC):
 
         name_col_index = self.get_column_index(header, "Repository Name")
 
-        existing = sheet.get_all_values()
+        existing = sheet.get_all_values(value_render_option="FORMULA")
         data_rows = existing[HEADER_ROW_INDEX:]
 
         name_to_row = {}
@@ -508,15 +534,15 @@ class BaseExporter(ABC):
             for offset, row in enumerate(data_rows, start=HEADER_ROW_INDEX + 1):
                 if len(row) <= name_col_index:
                     continue
-                sheet_repo_name = self.extract_display_name(row[name_col_index])
-                name_to_row[sheet_repo_name] = offset
+                sheet_repo_key = self.extract_repo_key(row[name_col_index])
+                name_to_row[sheet_repo_key] = offset
 
         batch_body = []
         for err in errors:
-            repo_name = self.extract_display_name(err["Repository Name"])
+            repo_key = self.extract_repo_key(err["Repository Name"])
 
-            if repo_name in name_to_row:
-                row_idx = name_to_row[repo_name]
+            if repo_key in name_to_row:
+                row_idx = name_to_row[repo_key]
             else:
                 row_idx = len(existing) + 1
                 existing.append([""] * len(header))
@@ -584,15 +610,18 @@ class BaseExporter(ABC):
     
     def _repo_log_id(self, repo_args) -> str:
         """
-        Return an unambiguous identifier for a repo, used in error log lines.
-        Default is "org/name" (GitHub). Subclasses override this when the
+        Return an unambiguous identifier for a repo, used in error log lines. Default is "org/name" (GitHub). When there is no org (repo-list mode), falls back to the repo's full_name ("owner/name") so the owner is
+        still visible. Subclasses override this when the
         platform's repo IDs already include the org or need a type prefix.
 
         Parameters:
         ------------
         repo_args - A single repo object or a tuple whose first element is the repo.
         """
-        return f"{self.org_name}{self._repo_label(repo_args)}"
+        if self.org_name:
+            return f"{self.org_name}{self._repo_label(repo_args)}"
+        repo = repo_args[0] if isinstance(repo_args, tuple) else repo_args
+        return str(getattr(repo, "full_name", None) or self._repo_label(repo_args).lstrip("/"))
 
     def _log_error(self, repo_args, error: Exception) -> None:
         """
@@ -646,19 +675,21 @@ class BaseExporter(ABC):
         """
         start_time = time.time()
 
-        print(f"\nFetching repositories for: {self.org_name}")
+        print(f"\nFetching repositories for: {self.source_label}")
         print("\n----------------")
 
         try:
-            repos = self.fetch_repos()
+            repos = self.fetch_repos(self.repo_list)
         except Exception as e:
-            print(f'ERROR: Could not fetch repos for "{self.org_name}": {e}')
+            print(f'ERROR: Could not fetch repos for "{self.source_label}": {e}')
             return
         
-        repos = self._filter_by_visibility(repos)
-        if self.repo_visibility != "all":
-            print(f"Repos after {self.repo_visibility}-only filter: {len(repos)}")
-
+        # A repo list is exact, so the visibility filter doesn't apply
+        if not self.repo_list:
+            repos = self._filter_by_visibility(repos)
+            if self.repo_visibility != "all":
+                print(f"Repos after {self.repo_visibility}-only filter: {len(repos)}")
+                
         data = []
         errors = []
         tqdm_kwargs = {}
@@ -667,7 +698,7 @@ class BaseExporter(ABC):
 
         for repo_args in tqdm(
             repos,
-            desc=f"Fetching repos from {self.org_name}...",
+            desc=f"Fetching repos from {self.source_label}...",
             unit="repo",
             colour="green",
             ncols=100,
@@ -713,7 +744,7 @@ class BaseExporter(ABC):
 
         self.update_google_sheet(df, errors=errors or None)
 
-        print(f"Finished fetching info for {len(df)} repositories from {self.org_name}")
+        print(f"Finished fetching info for {len(df)} repositories from {self.source_label}")
         if errors:
             print(f"Recorded {len(errors)} error(s) in the Status column")
 
