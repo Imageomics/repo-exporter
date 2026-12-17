@@ -265,7 +265,7 @@ class GitHubExporter(BaseExporter):
     def _error_repo_name(self, repo_args) -> str:
         """
         Build a HYPERLINK formula for a repo whose fetch failed, using only
-        the name/html_url already present on the repo object from
+        the full_name/html_url already present on the repo object from
         org.get_repos() -- no extra API call needed.
 
         Parameters:
@@ -273,7 +273,7 @@ class GitHubExporter(BaseExporter):
         repo_args - A single PyGitHub Repository object (GitHub repos aren't tuples).
         """
         repo = repo_args[0] if isinstance(repo_args, tuple) else repo_args
-        name = getattr(repo, "name", None)
+        name = getattr(repo, "full_name", None) or getattr(repo, "name", None)
         url = getattr(repo, "html_url", None)
         if name and url:
             return f'=HYPERLINK("{url}", "{name}")'
@@ -354,7 +354,7 @@ class GitHubExporter(BaseExporter):
                 and not self.existing_df.empty
                 and {"Repository Name", "Date Created", "Created By"}.issubset(self.existing_df.columns)
             ):
-                repo_name = repo.name
+                repo_name = repo.full_name
                 date_created = repo.created_at.strftime("%Y-%m-%d")
                 match = self.existing_df.loc[
                     (self.existing_df["Repository Name"] == repo_name) &
@@ -703,7 +703,7 @@ class GitHubExporter(BaseExporter):
             readme_content_lower = ""
 
         return {
-            "Repository Name": f'=HYPERLINK("{repo.html_url}", "{repo.name}")',
+            "Repository Name": f'=HYPERLINK("{repo.html_url}", "{repo.full_name}")',
             "Description": repo.description or "N/A",
             "Keywords": self.get_keywords(repo),
             "Date Created": repo.created_at.strftime("%Y-%m-%d"),

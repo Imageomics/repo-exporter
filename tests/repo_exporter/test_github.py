@@ -90,6 +90,7 @@ def make_mock_repo(
 ):
     repo = MagicMock()
     repo.name = name
+    repo.full_name = f"Imageomics/{name}"
     repo.description = description
     repo.created_at = created_at
     repo.updated_at = updated_at
@@ -199,7 +200,7 @@ def test_get_repo_info_matches_expected_output():
     result = exporter.get_repo_info(repo)
 
     expected = {
-        "Repository Name": '=HYPERLINK("https://github.com/Imageomics/cool-project", "cool-project")',
+        "Repository Name": '=HYPERLINK("https://github.com/Imageomics/cool-project", "Imageomics/cool-project")',
         "Description": "A cool research project",
         "Keywords": "computer-vision, biology",
         "Date Created": "2022-01-01",
@@ -251,7 +252,7 @@ def test_get_repo_info_minimal_repo_defaults_to_no_or_na():
 
     result = exporter.get_repo_info(repo)
 
-    assert result["Repository Name"] == '=HYPERLINK("https://github.com/Imageomics/bare-repo", "bare-repo")'
+    assert result["Repository Name"] == '=HYPERLINK("https://github.com/Imageomics/bare-repo", "Imageomics/bare-repo")'
     assert result["Date Created"] == "2022-01-01"
     assert result["Last Updated"] == "2024-01-01"
     assert result["Created By"] == "Jane Doe (janedoe)"
@@ -301,7 +302,7 @@ def test_get_repo_info_forked_and_archived_repo():
 
     result = exporter.get_repo_info(repo)
 
-    assert result["Repository Name"] == '=HYPERLINK("https://github.com/Imageomics/forked-archived-project", "forked-archived-project")'
+    assert result["Repository Name"] == '=HYPERLINK("https://github.com/Imageomics/forked-archived-project", "Imageomics/forked-archived-project")'
     assert result["Date Created"] == "2022-01-01"
     assert result["Last Updated"] == "2024-01-01"
     assert result["Created By"] == "Jane Doe (janedoe)"
@@ -335,6 +336,7 @@ def test_get_repo_info_forked_and_archived_repo():
 def _make_repo_for_creator(name: str, created_at_str: str) -> MagicMock:
     repo = MagicMock()
     repo.name = name
+    repo.full_name = f"Imageomics/{name}"
     repo.created_at = datetime.strptime(created_at_str, "%Y-%m-%d")
     return repo
 
@@ -354,7 +356,7 @@ def _make_commits_mock(author_name: str, author_login: str, total: int = 1) -> M
 def test_get_repo_creator_returns_cached_value_when_repo_in_sheet():
     exporter = make_exporter()
     exporter.existing_df = pd.DataFrame([
-        {"Repository Name": "my-repo", "Date Created": "2024-03-01", "Created By": "Alice (alice)"},
+        {"Repository Name": "Imageomics/my-repo", "Date Created": "2024-03-01", "Created By": "Alice (alice)"},
     ])
     repo = _make_repo_for_creator("my-repo", "2024-03-01")
 
@@ -367,7 +369,7 @@ def test_get_repo_creator_returns_cached_value_when_repo_in_sheet():
 def test_get_repo_creator_skips_cache_when_creator_is_na_string():
     exporter = make_exporter()
     exporter.existing_df = pd.DataFrame([
-        {"Repository Name": "my-repo", "Date Created": "2024-03-01", "Created By": "N/A"},
+        {"Repository Name": "Imageomics/my-repo", "Date Created": "2024-03-01", "Created By": "N/A"},
     ])
     repo = _make_repo_for_creator("my-repo", "2024-03-01")
     commits = _make_commits_mock("Carol", "carol99")
@@ -382,7 +384,7 @@ def test_get_repo_creator_skips_cache_when_creator_is_na_string():
 def test_get_repo_creator_skips_cache_when_creator_is_nan():
     exporter = make_exporter()
     exporter.existing_df = pd.DataFrame([
-        {"Repository Name": "my-repo", "Date Created": "2024-03-01", "Created By": float("nan")},
+        {"Repository Name": "Imageomics/my-repo", "Date Created": "2024-03-01", "Created By": float("nan")},
     ])
     repo = _make_repo_for_creator("my-repo", "2024-03-01")
     commits = _make_commits_mock("Dave", "dave42")
@@ -509,17 +511,19 @@ def test_error_repo_name_builds_hyperlink_from_name_and_html_url():
     exporter = make_exporter()
     repo = MagicMock()
     repo.name = "bad-repo"
+    repo.full_name = "Imageomics/bad-repo"
     repo.html_url = "https://github.com/Imageomics/bad-repo"
 
     result = exporter._error_repo_name(repo)
 
-    assert result == '=HYPERLINK("https://github.com/Imageomics/bad-repo", "bad-repo")'
+    assert result == '=HYPERLINK("https://github.com/Imageomics/bad-repo", "Imageomics/bad-repo")'
 
 
 def test_error_repo_name_falls_back_to_plain_name_when_no_html_url():
     exporter = make_exporter()
     repo = MagicMock()
     repo.name = "bad-repo"
+    repo.full_name = None
     repo.html_url = None
 
     result = exporter._error_repo_name(repo)
@@ -986,7 +990,7 @@ def test_fetch_one_resolves_repo_list_stub_to_real_repo():
     result = exporter._fetch_one(stub)
 
     exporter.gh.get_repo.assert_called_once_with("imageomics/a")
-    assert result["Repository Name"] == '=HYPERLINK("https://github.com/Imageomics/a", "a")'
+    assert result["Repository Name"] == '=HYPERLINK("https://github.com/Imageomics/a", "Imageomics/a")'
 
 
 def test_fetch_one_passes_real_repo_through_without_lookup():

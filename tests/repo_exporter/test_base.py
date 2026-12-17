@@ -196,7 +196,8 @@ def test_build_batch_body_updates_existing_row():
     assert len(existing) == 3  
     ranges = [item["range"] for item in batch_body]
     # Stars column, row 3 (1-indexed)
-    assert any("B3" in r for r in ranges)  
+    assert any("B3" in r for r in ranges) 
+    sheet.get_all_values.assert_called_once_with(value_render_option="FORMULA")
 
 
 def test_build_batch_body_appends_new_row_for_unseen_repo():
@@ -892,6 +893,7 @@ def test_error_mode_column_records_failed_repo_and_keeps_successes():
     good_repo.name = "good-repo"
     bad_repo = MagicMock()
     bad_repo.name = "bad-repo"
+    bad_repo.full_name = "Imageomics/bad-repo"
     bad_repo.html_url = "https://github.com/Imageomics/bad-repo"
 
     exporter.fetch_repos = MagicMock(return_value=[good_repo, bad_repo])
@@ -913,7 +915,7 @@ def test_error_mode_column_records_failed_repo_and_keeps_successes():
 
     errors = kwargs["errors"]
     assert len(errors) == 1
-    assert errors[0]["Repository Name"] == '=HYPERLINK("https://github.com/Imageomics/bad-repo", "bad-repo")'
+    assert errors[0]["Repository Name"] == '=HYPERLINK("https://github.com/Imageomics/bad-repo", "Imageomics/bad-repo")'
     assert errors[0]["Status"].startswith("ERROR: RuntimeError: boom")
 
 
@@ -940,6 +942,7 @@ def test_error_mode_column_all_repos_fail_still_writes_errors(capsys):
     exporter.error_mode = "column"
     bad_repo = MagicMock()
     bad_repo.name = "bad-repo"
+    bad_repo.full_name = "Imageomics/bad-repo"
     bad_repo.html_url = "https://github.com/Imageomics/bad-repo"
     exporter.fetch_repos = MagicMock(return_value=[bad_repo])
     exporter.get_repo_info = MagicMock(side_effect=RuntimeError("boom"))
@@ -1005,6 +1008,7 @@ def test_write_error_statuses_updates_only_status_cell_for_existing_row():
     assert len(data) == 1  # only Status cell touched, not Repository Name or Stars
     assert "C3" in data[0]["range"]  # Status = 3rd column, row 3 (1-indexed, after 2 header rows)
     assert data[0]["values"] == [["ERROR: RuntimeError: boom"]]
+    sheet.get_all_values.assert_called_once_with(value_render_option="FORMULA")
 
 
 def test_write_error_statuses_appends_new_row_for_unseen_repo():
@@ -1053,7 +1057,29 @@ def test_write_error_statuses_noop_when_errors_empty():
 
     sheet.spreadsheet.values_batch_update.assert_not_called()
 
+def test_write_error_statuses_same_name_different_owner_gets_new_row():
+    exporter = make_exporter()
+    sheet = MagicMock()
+    sheet.title = "GH-Repos"
+    sheet.get_all_values.return_value = [
+        ["title"],
+        ["Repository Name", "Stars", "Status"],
+        ['=HYPERLINK("https://github.com/Imageomics/AcuityView", "Imageomics/AcuityView")', "5", ""],
+    ]
+    header = ["Repository Name", "Stars", "Status"]
+    errors = [{
+        "Repository Name": '=HYPERLINK("https://github.com/eleanorcaves/AcuityView", "eleanorcaves/AcuityView")',
+        "Status": "ERROR: x",
+    }]
 
+    exporter._write_error_statuses(sheet, header, errors)
+
+    data = sheet.spreadsheet.values_batch_update.call_args.kwargs["body"]["data"]
+    ranges = [d["range"] for d in data]
+    assert any(r.endswith("A4") for r in ranges)     
+    assert any(r.endswith("C4") for r in ranges)    
+    assert not any(r.endswith("C3") for r in ranges)  
+    
 # update_google_sheet: errors wiring
 
 def test_update_google_sheet_calls_write_error_statuses_when_errors_given():
@@ -1283,3 +1309,57 @@ def test_run_skips_visibility_filter_when_repo_list_given():
     exporter.run()
 
     exporter._fetch_one.assert_called_once_with(stub)
+    
+def test_extract_repo_key_uses_url_from_hyperlink_and_lowercases():
+    val = '=HYPERLINK("https://github.com/Imageomics/AcuityView", "Imageomics/AcuityView")'
+    assert BaseExporter.extract_repo_key(val) == "https://github.com/imageomics/acuityview"
+
+
+def test_extract_repo_key_plain_string_passthrough():
+    assert BaseExporter.extract_repo_key(" Just-A-Name ") == "just-a-name"
+
+
+def test_build_batch_body_same_name_different_owner_gets_new_row():
+    """Regression for #98: same repo name, different owner must not overwrite."""
+    exporter = make_exporter()
+    sheet = MagicMock()
+    sheet.title = "GH-Repos"
+    sheet.get_all_values.return_value = [
+        ["title"],
+        ["Repository Name", "Stars"],
+        ['=HYPERLINK("https://github.com/Imageomics/AcuityView", "Imageomics/AcuityView")', "3"],
+    ]
+    header = ["Repository Name", "Stars"]
+    df = pd.DataFrame([
+        {"Repository Name": '=HYPERLINK("https://github.com/eleanorcaves/AcuityView", "eleanorcaves/AcuityView")', "Stars": 8},
+    ])
+
+    batch_body, existing = exporter._build_batch_body(sheet, df, header)
+
+    assert len(existing) == 4 
+    ranges = [item["range"] for item in batch_body]
+    assert any("A4" in r for r in ranges)      
+    assert not any("3" in r.split("!")[1] for r in ranges)  
+    
+def test_build_batch_body_matches_old_format_row_by_url():
+    """A row written before #98 (label = repo name only) must still be
+    updated in place, not duplicated, once the label becomes owner/repo."""
+    exporter = make_exporter()
+    sheet = MagicMock()
+    sheet.title = "GH-Repos"
+    sheet.get_all_values.return_value = [
+        ["title"],
+        ["Repository Name", "Stars"],
+        ['=HYPERLINK("https://github.com/Imageomics/AcuityView", "AcuityView")', "3"],
+    ]
+    header = ["Repository Name", "Stars"]
+    df = pd.DataFrame([{
+        "Repository Name": '=HYPERLINK("https://github.com/Imageomics/AcuityView", "Imageomics/AcuityView")',
+        "Stars": 8,
+    }])
+
+    batch_body, existing = exporter._build_batch_body(sheet, df, header)
+
+    assert len(existing) == 3  
+    ranges = [item["range"] for item in batch_body]
+    assert any(r.endswith("A3") for r in ranges)  

@@ -98,6 +98,23 @@ class BaseExporter(ABC):
         """
         match = re.search(r'"([^"]+)"\)$', val)
         return match.group(1) if match else val
+    
+    @staticmethod
+    def extract_repo_key(val: str) -> str:
+        """
+        Return the key used to match a Repository Name cell to a repo.
+        For a HYPERLINK formula this is the URL (unique per owner/repo);
+        otherwise it is the plain text. Lowercased, since GitHub URLs
+        are case-insensitive.
+
+        Parameters:
+        ------------
+        val - String. Cell value, either a HYPERLINK formula or a plain string.
+        """
+        val = str(val)
+        match = re.match(r'\s*=HYPERLINK\("([^"]+)"', val, re.IGNORECASE)
+        key = match.group(1) if match else val
+        return key.strip().lower()
 
     @staticmethod
     def ensure_string_value(value) -> str:
@@ -222,22 +239,20 @@ class BaseExporter(ABC):
         except ValueError:
             raise ValueError('Sheet is missing "Repository Name" column')
 
-        existing = sheet.get_all_values()
+        existing = sheet.get_all_values(value_render_option="FORMULA")
         data_rows = existing[HEADER_ROW_INDEX:]
 
         name_to_row = {}
         for offset, row in enumerate(data_rows, start=HEADER_ROW_INDEX + 1):
             if len(row) <= repo_col_index:
                 continue
-            sheet_repo_name = self.extract_display_name(row[repo_col_index])
-            name_to_row[sheet_repo_name] = offset
-
+            sheet_repo_key = self.extract_repo_key(row[repo_col_index])
+            name_to_row[sheet_repo_key] = offset
         batch_body = []
         for _, row in df.iterrows():
-            repo_name = self.extract_display_name(row["Repository Name"])
-
-            if repo_name in name_to_row:
-                row_idx = name_to_row[repo_name]
+            repo_key = self.extract_repo_key(row["Repository Name"])
+            if repo_key in name_to_row:
+                row_idx = name_to_row[repo_key]
             else:
                 row_idx = len(existing) + 1
                 existing.append([""] * len(header))
@@ -511,7 +526,7 @@ class BaseExporter(ABC):
 
         name_col_index = self.get_column_index(header, "Repository Name")
 
-        existing = sheet.get_all_values()
+        existing = sheet.get_all_values(value_render_option="FORMULA")
         data_rows = existing[HEADER_ROW_INDEX:]
 
         name_to_row = {}
@@ -519,15 +534,15 @@ class BaseExporter(ABC):
             for offset, row in enumerate(data_rows, start=HEADER_ROW_INDEX + 1):
                 if len(row) <= name_col_index:
                     continue
-                sheet_repo_name = self.extract_display_name(row[name_col_index])
-                name_to_row[sheet_repo_name] = offset
+                sheet_repo_key = self.extract_repo_key(row[name_col_index])
+                name_to_row[sheet_repo_key] = offset
 
         batch_body = []
         for err in errors:
-            repo_name = self.extract_display_name(err["Repository Name"])
+            repo_key = self.extract_repo_key(err["Repository Name"])
 
-            if repo_name in name_to_row:
-                row_idx = name_to_row[repo_name]
+            if repo_key in name_to_row:
+                row_idx = name_to_row[repo_key]
             else:
                 row_idx = len(existing) + 1
                 existing.append([""] * len(header))
